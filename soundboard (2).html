@@ -11,7 +11,7 @@
 :root{
   color-scheme:dark;
   --bg:#17141d; --panel:#211d2a; --edge:#3a3347; --ink:#ece6dc; --muted:#a59bb3;
-  --once:#e8a94a; --loop:#5cc2b0; --warn:#e58a7d;
+  --once:#e8a94a; --loop:#5cc2b0; --amb:#8ea6e6; --warn:#e58a7d;
   --serif:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 }
@@ -36,22 +36,34 @@ button{font:inherit;color:inherit;cursor:pointer}
 .grid{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
 .tile{--mode:var(--once);background:var(--panel);border:1px solid var(--edge);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
 .tile.loop{--mode:var(--loop)}
+.tile.amb{--mode:var(--amb)}
 .tile::before{content:"";height:4px;background:var(--mode)}
 .play{flex:1;min-height:92px;padding:14px 14px 10px;background:none;border:0;text-align:left;display:flex;flex-direction:column;justify-content:space-between;gap:8px}
 .name{font:600 1.1rem/1.25 var(--serif);overflow-wrap:anywhere}
 .sub{font-size:.8rem;color:var(--muted)}
 .tools{display:flex;justify-content:space-between;align-items:center;padding:6px 8px 8px 12px;border-top:1px solid var(--edge)}
-.mode{background:none;border:1px solid var(--mode);color:var(--mode);border-radius:999px;padding:1px 12px;font-size:.85rem}
+.mode{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--mode);color:var(--mode);border-radius:999px;padding:1px 11px 1px 8px;font-size:.85rem}
+.mode.static{cursor:default}
+.mode.static:hover{background:none}
+.mode svg,.key svg{width:14px;height:14px;flex:none}
 .mode:hover{background:color-mix(in srgb,var(--mode) 16%,transparent)}
 .del{background:none;border:0;color:var(--muted);font-size:1.2rem;line-height:1;padding:2px 8px;border-radius:6px}
 .del:hover{color:var(--warn)}
 .tile.playing{border-color:var(--mode);box-shadow:0 0 0 1px var(--mode),0 0 18px -4px var(--mode)}
-.tile.playing.loop{animation:pulse 2.4s ease-in-out infinite}
+.tile.playing.loop,.tile.playing.amb{animation:pulse 2.4s ease-in-out infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 1px var(--mode),0 0 26px 0 var(--mode)}}
-@media (prefers-reduced-motion:reduce){.tile.playing.loop{animation:none}}
+@media (prefers-reduced-motion:reduce){.tile.playing.loop,.tile.playing.amb{animation:none}}
 .tile.missing{opacity:.6;border-style:dashed}
 .tile.missing .sub{color:var(--warn)}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.sec{font:400 1.35rem/1.2 "IM Fell English","Palatino Linotype",Palatino,Georgia,serif;margin:30px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;margin:12px 0 0;font-size:.85rem}
+.key{display:inline-flex;align-items:center;gap:6px}
+.key.once{color:var(--once)}.key.loop{color:var(--loop)}.key.ambience{color:var(--amb)}
+.hint{color:var(--muted);font-size:.9rem;margin:10px 0 0}
+.sec + .grid,.hint + .grid{margin-top:12px}
+.prog{height:4px;margin:0 14px 10px;border-radius:2px;overflow:hidden;background:color-mix(in srgb,var(--mode) 20%,transparent)}
+.prog span{display:block;height:100%;width:0;background:var(--mode)}
 </style>
 </head>
 <body>
@@ -64,18 +76,24 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="bar">
       <button class="btn" id="folderBtn" type="button"></button>
       <button class="btn primary" id="addBtn" type="button">Add sounds</button>
+      <button class="btn" id="addAmbBtn" type="button">Add ambiences</button>
       <button class="btn" id="saveBtn" type="button">Save board</button>
       <button class="btn" id="loadBtn" type="button">Load board</button>
       <button class="btn" id="stopBtn" type="button" title="Stops everything (Esc)">Stop all</button>
       <input type="file" id="loadInput" accept=".txt,.json,text/plain" hidden>
     </div>
   </header>
+  <p id="legend" class="legend"></p>
   <p id="msg" class="msg" role="status"></p>
+  <h2 class="sec">Sounds</h2>
   <div id="empty" class="empty" hidden>
     <strong>No sounds yet</strong>
     Choose your sounds folder, then select Add sounds to turn files into buttons.
   </div>
   <ul id="grid" class="grid"></ul>
+  <h2 class="sec">Ambiences</h2>
+  <p id="ambEmpty" class="hint" hidden>No ambiences yet. Select Add ambiences for background sounds that loop until you stop them.</p>
+  <ul id="ambGrid" class="grid"></ul>
 </div>
 
 <script>
@@ -92,6 +110,14 @@ const live = new Map();           // id -> Set of playing Audio
 const missing = new Set();        // ids whose file wasn’t found
 
 const newId = () => 's' + (nextId++) + '-' + Date.now().toString(36);
+
+const SVG = '<svg viewBox="0 0 16 16" aria-hidden="true" ';
+const ICONS = {
+  once: SVG + '><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>',
+  loop: SVG + 'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 0 1 8.5-3.5L13 6"/><path d="M13 2.5V6h-3.5"/><path d="M13 8a5 5 0 0 1-8.5 3.5L3 10"/><path d="M3 13.5V10h3.5"/></svg>',
+  ambience: SVG + 'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1 8q1.75-5 3.5 0t3.5 0t3.5 0t3.5 0"/></svg>'
+};
+const LABELS = {once: 'Once', loop: 'Loop', ambience: 'Ambience'};
 
 /* ---------- small helpers ---------- */
 function say(text, bad){
@@ -127,13 +153,13 @@ async function kvSet(k, v){
 }
 
 /* ---------- board storage ---------- */
-function plain(){ return sounds.map(({title, path, loop}) => ({title, path, loop})); }
+function plain(){ return sounds.map(({title, path, loop, ambience}) => ({title, path, loop, ambience: !!ambience})); }
 function persist(){ try { localStorage.setItem(KEY, JSON.stringify(plain())); } catch {} }
 function cleanSounds(list){
   if (!Array.isArray(list)) throw new Error('Not a sound list');
   return list
     .filter(s => s && typeof s.title === 'string' && Array.isArray(s.path) && s.path.length && s.path.every(p => typeof p === 'string'))
-    .map(s => ({id: newId(), title: s.title, path: s.path, loop: !!s.loop}));
+    .map(s => ({id: newId(), title: s.title, path: s.path, ambience: !!s.ambience, loop: !!s.loop || !!s.ambience}));
 }
 function restoreBoard(){
   try { const raw = localStorage.getItem(KEY); if (raw) sounds = cleanSounds(JSON.parse(raw)); } catch {}
@@ -148,6 +174,7 @@ function renderFolder(){
     info.textContent = 'This browser can’t open folders. Open this page in Chrome or Edge.';
     btn.hidden = true;
     $('#addBtn').disabled = true;
+    $('#addAmbBtn').disabled = true;
     return;
   }
   if (access === 'ready'){
@@ -164,6 +191,7 @@ function renderFolder(){
     btn.classList.add('primary');
   }
   $('#addBtn').disabled = access !== 'ready';
+  $('#addAmbBtn').disabled = access !== 'ready';
 }
 
 async function restoreFolder(){
@@ -223,7 +251,7 @@ async function checkMissing(){
 }
 
 /* ---------- adding sounds ---------- */
-async function addSounds(){
+async function addSounds(ambience){
   if (access !== 'ready'){ say('Choose your sounds folder first.', true); return; }
   try {
     const handles = await showOpenFilePicker({
@@ -236,12 +264,12 @@ async function addSounds(){
       const path = await dirHandle.resolve(h);
       if (!path){ say('“' + h.name + '” is outside your sounds folder, so it was skipped.', true); continue; }
       const base = h.name.replace(/\.[^.]+$/, '');
-      const title = prompt('Title for this sound:', base);
+      const title = prompt(ambience ? 'Title for this ambience:' : 'Title for this sound:', base);
       if (title === null) continue;
-      sounds.push({id: newId(), title: title.trim() || base, path, loop: false});
+      sounds.push({id: newId(), title: title.trim() || base, path, loop: !!ambience, ambience: !!ambience});
       added++;
     }
-    if (added){ persist(); say(added + (added === 1 ? ' sound added.' : ' sounds added.')); }
+    if (added){ persist(); say(added + (ambience ? (added === 1 ? ' ambience added.' : ' ambiences added.') : (added === 1 ? ' sound added.' : ' sounds added.'))); }
     render();
   } catch (e){
     if (e.name !== 'AbortError') say('Couldn’t add sounds: ' + e.message, true);
@@ -262,7 +290,27 @@ function paint(){
     const set = live.get(t.dataset.id);
     t.classList.toggle('playing', !!(set && set.size));
   });
+  startTicker();
 }
+
+// Progress bars: runs only while something is playing.
+let tick = 0;
+function frame(){
+  let any = false;
+  document.querySelectorAll('.tile').forEach(t => {
+    const set = live.get(t.dataset.id);
+    const bar = t.querySelector('.prog span');
+    const a = set && set.size ? Array.from(set).pop() : null;   // newest player for this button
+    if (a){
+      any = true;
+      bar.style.width = a.duration > 0 ? (a.currentTime / a.duration * 100) + '%' : '0';
+    } else {
+      bar.style.width = '0';
+    }
+  });
+  tick = any ? requestAnimationFrame(frame) : 0;
+}
+function startTicker(){ if (!tick) tick = requestAnimationFrame(frame); }
 async function press(s){
   if (access !== 'ready'){ say('Reconnect your sounds folder first.', true); return; }
   const set = live.get(s.id) || new Set();
@@ -289,14 +337,16 @@ async function press(s){
 
 /* ---------- drawing the board ---------- */
 function render(){
-  const grid = $('#grid');
+  const grid = $('#grid'), ambGrid = $('#ambGrid');
   grid.replaceChildren();
-  $('#empty').hidden = sounds.length > 0;
+  ambGrid.replaceChildren();
+  $('#empty').hidden = sounds.some(s => !s.ambience);
+  $('#ambEmpty').hidden = sounds.some(s => s.ambience);
   $('#saveBtn').disabled = !sounds.length;
 
   for (const s of sounds){
     const li = document.createElement('li');
-    li.className = 'tile' + (s.loop ? ' loop' : '') + (missing.has(s.id) ? ' missing' : '');
+    li.className = 'tile' + (s.ambience ? ' amb' : (s.loop ? ' loop' : '')) + (missing.has(s.id) ? ' missing' : '');
     li.dataset.id = s.id;
 
     const play = document.createElement('button');
@@ -313,19 +363,24 @@ function render(){
 
     const tools = document.createElement('div');
     tools.className = 'tools';
-    const mode = document.createElement('button');
-    mode.type = 'button';
-    mode.className = 'mode';
-    mode.textContent = s.loop ? 'Loop' : 'Once';
-    mode.title = s.loop ? 'Loops until you stop it. Click to switch to play once.' : 'Plays once. Click to switch to loop.';
-    mode.setAttribute('aria-label', mode.title);
-    mode.addEventListener('click', () => {
-      stopSound(s.id);
-      s.loop = !s.loop;
-      persist();
-      render();
-      paint();
-    });
+    const kind = s.ambience ? 'ambience' : (s.loop ? 'loop' : 'once');
+    const mode = document.createElement(s.ambience ? 'span' : 'button');
+    mode.className = 'mode' + (s.ambience ? ' static' : '');
+    mode.innerHTML = ICONS[kind] + '<span>' + LABELS[kind] + '</span>';
+    if (s.ambience){
+      mode.title = 'Ambience: loops until you stop it.';
+    } else {
+      mode.type = 'button';
+      mode.title = s.loop ? 'Loops until you stop it. Click to switch to play once.' : 'Plays once. Click to switch to loop.';
+      mode.setAttribute('aria-label', mode.title);
+      mode.addEventListener('click', () => {
+        stopSound(s.id);
+        s.loop = !s.loop;
+        persist();
+        render();
+        paint();
+      });
+    }
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'del';
@@ -345,8 +400,11 @@ function render(){
     });
     tools.append(mode, del);
 
-    li.append(play, tools);
-    grid.append(li);
+    const prog = document.createElement('div');
+    prog.className = 'prog';
+    prog.append(document.createElement('span'));
+    li.append(play, prog, tools);
+    (s.ambience ? ambGrid : grid).append(li);
   }
   paint();
 }
@@ -379,7 +437,9 @@ async function loadBoard(file){
 
 /* ---------- wiring ---------- */
 $('#folderBtn').addEventListener('click', folderClick);
-$('#addBtn').addEventListener('click', addSounds);
+$('#addBtn').addEventListener('click', () => addSounds(false));
+$('#addAmbBtn').addEventListener('click', () => addSounds(true));
+$('#legend').innerHTML = ['once', 'loop', 'ambience'].map(k => '<span class="key ' + k + '">' + ICONS[k] + LABELS[k] + '</span>').join('');
 $('#saveBtn').addEventListener('click', saveBoard);
 $('#loadBtn').addEventListener('click', () => $('#loadInput').click());
 $('#stopBtn').addEventListener('click', stopAll);
